@@ -39,8 +39,13 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, re
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { startStandaloneListener, stopStandaloneListener, handleStatus, handleQuota, handleModels } from './lib/listener.js';
+import {
+    startStandaloneListener, stopStandaloneListener,
+    handleStatus, handleQuota, handleModels, handleGetSafety, handlePostSafety,
+    handleResetSessions, handleUpdates, handleUpdateClaudeSdk,
+} from './lib/listener.js';
 import { stopAppServer } from './lib/codex/app-server.js';
+import { stopAcpServer } from './lib/gemini/acp-server.js';
 import { sdkUpdateNeeded } from './lib/claude/sdk-loader.js';
 import { envInt, envString, envFlag } from './lib/common/platform.js';
 
@@ -282,15 +287,21 @@ export function safeRoute(fn) {
 }
 
 /**
- * SillyTavern-mounted routes (GET is CSRF-exempt): same-origin health, quota
- * and model list for the UI extension — a direct browser fetch to
- * 127.0.0.1:8901 resolves to the CLIENT device and fails whenever SillyTavern
- * is browsed from a phone or another PC. GET only, so no body parser.
+ * SillyTavern-mounted routes: same-origin health, quota, live models, safety
+ * guardrails, session reset, and SDK update actions for the UI extension — so
+ * browsing SillyTavern from a phone or another PC works seamlessly too.
  */
 export function mountStRoutes(router) {
     router.get('/status', safeRoute(handleStatus));
     router.get('/quota', safeRoute(handleQuota));
     router.get('/models', safeRoute((req, res) => handleModels(req, res, null)));
+    router.get('/safety', safeRoute(handleGetSafety));
+    router.get('/updates', safeRoute(handleUpdates));
+    if (typeof router.post === 'function') {
+        router.post('/safety', safeRoute(handlePostSafety));
+        router.post('/sessions/reset', safeRoute(handleResetSessions));
+        router.post('/updates/claude-sdk', safeRoute(handleUpdateClaudeSdk));
+    }
 }
 
 export async function init(router) {
@@ -315,6 +326,7 @@ export async function init(router) {
 
 export async function exit() {
     stopAppServer();
+    stopAcpServer();
     await stopStandaloneListener();
     console.log(`[${info.id}] shut down`);
 }

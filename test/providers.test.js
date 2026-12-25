@@ -50,12 +50,13 @@ test('readCodexConfig extracts provider, mcp servers and plugins', () => {
 });
 
 test('codex effort clamping respects the catalog', () => {
-    assert.equal(clampEffort('gpt-5.5', 'ultra'), 'xhigh');
+    assert.equal(clampEffort('gpt-6-luna', 'ultra'), 'max');
+    assert.equal(clampEffort('gpt-6.3-astra', 'persistent'), 'persistent');
     assert.equal(clampEffort('gpt-6-astra', 'ultra'), 'ultra');
-    assert.equal(clampEffort('gpt-5.5', 'medium'), 'medium');
-    assert.equal(clampEffort('gpt-5.5', undefined), undefined);
+    assert.equal(clampEffort('gpt-6.3-astra', 'medium'), 'medium');
+    assert.equal(clampEffort('gpt-6.3-astra', undefined), undefined);
     assert.equal(codexModelInfo('gpt-unknown-99').unknown, true);
-    assert.ok(STATIC_CODEX_MODELS.some((m) => m.id === 'gpt-6-astra'));
+    assert.ok(STATIC_CODEX_MODELS.some((m) => m.id === 'gpt-6.3-astra'));
 });
 
 test('gemini model/effort resolution', () => {

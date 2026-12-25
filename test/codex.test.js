@@ -11,11 +11,12 @@ import { join } from 'node:path';
 
 import { readCodexConfig, isolationOverrides, enabledMcpServers, globalInstructionFiles, DISABLED_FEATURES } from '../lib/codex/config.js';
 import { clampEffort, resolveCodexEffort } from '../lib/codex/models.js';
-import { runAppServerTurn, runCodexChat, assertChatgptLogin, assertOpenAiEndpoints, codexUsage, codexTurnError, codexVerbosity } from '../lib/codex/chat.js';
+import { runAppServerTurn, runCodexChat, resetCodexSessions, assertChatgptLogin, assertOpenAiEndpoints, codexUsage, codexTurnError, codexVerbosity } from '../lib/codex/chat.js';
 import { CodexAppServer, stopAppServer, getAppServer } from '../lib/codex/app-server.js';
 import { subscriptionReadiness, codexStatus } from '../lib/codex/status.js';
 import { pluginVersion } from '../lib/status.js';
 import { CompletionWriter } from '../lib/common/completion.js';
+import { resetSafetyState } from '../lib/common/guard.js';
 
 // ── helpers ──
 
@@ -49,8 +50,12 @@ const sseReasoning = (res) => ssePayloads(res).map((p) => p?.choices?.[0]?.delta
 const sseError = (res) => ssePayloads(res).find((p) => p?.error)?.error ?? null;
 const sseFinish = (res) => ssePayloads(res).map((p) => p?.choices?.[0]?.finish_reason).find(Boolean) ?? null;
 
-function settings({ effort, verbosity, summary = 'auto', showReasoning = true, backend = 'subscription' } = {}) {
-    return { showReasoning, stops: [], maxTokens: undefined, reasoningEffort: undefined, codex: { backend, effort, serviceTier: 'standard', reasoningSummary: summary, verbosity } };
+function settings({ effort, verbosity, summary = 'auto', showReasoning = true, backend = 'subscription', sessionContinuity = false } = {}) {
+    return {
+        showReasoning, stops: [], maxTokens: undefined, reasoningEffort: undefined,
+        safety: { pacing: 'off' },
+        codex: { backend, effort, serviceTier: 'standard', reasoningSummary: summary, verbosity, sessionContinuity },
+    };
 }
 
 const MESSAGES = [{ role: 'system', content: 'You are Aria.' }, { role: 'user', content: 'Hi there' }];
@@ -186,21 +191,23 @@ test('enabledMcpServers and globalInstructionFiles', () => {
 // ── models.js ──
 
 test('clampEffort never escalates: unknown → default, below range → lowest', () => {
-    assert.equal(clampEffort('gpt-5.5', 'minimal'), 'low');
-    assert.equal(clampEffort('gpt-5.5', 'none'), 'low');
-    assert.equal(clampEffort('gpt-5.5', 'auto'), undefined);
-    assert.equal(clampEffort('gpt-5.5', 'bogus'), undefined);
+    assert.equal(clampEffort('gpt-6.3-astra', 'minimal'), 'low');
+    assert.equal(clampEffort('gpt-6.3-astra', 'none'), 'low');
+    assert.equal(clampEffort('gpt-6.3-astra', 'auto'), undefined);
+    assert.equal(clampEffort('gpt-6.3-astra', 'bogus'), undefined);
     assert.equal(clampEffort('gpt-6-astra', 'minimal'), 'low');
-    assert.equal(clampEffort('gpt-5.5', 'max'), 'xhigh');
-    assert.equal(clampEffort('gpt-5.5', 'high'), 'high');
-    assert.equal(clampEffort('gpt-5.5', undefined), undefined);
+    assert.equal(clampEffort('gpt-6.3-astra', 'max'), 'max');
+    assert.equal(clampEffort('gpt-6.3-astra', 'high'), 'high');
+    assert.equal(clampEffort('gpt-6.3-astra', undefined), undefined);
 });
 
-test('ultra is never sent: max where offered, else xhigh', () => {
+test('ultra and persistent are never sent: mapped down to max', () => {
+    assert.equal(resolveCodexEffort('gpt-6.3-astra', 'ultra'), 'max');
+    assert.equal(resolveCodexEffort('gpt-6.3-astra', 'persistent'), 'max');
     assert.equal(resolveCodexEffort('gpt-6-astra', 'ultra'), 'max');
-    assert.equal(resolveCodexEffort('gpt-5.5', 'ultra'), 'xhigh');
-    assert.equal(resolveCodexEffort('gpt-5.5', 'medium'), 'medium');
-    assert.equal(resolveCodexEffort('gpt-5.5', 'auto'), undefined);
+    assert.equal(resolveCodexEffort('gpt-6-luna', 'ultra'), 'max');
+    assert.equal(resolveCodexEffort('gpt-6.3-astra', 'medium'), 'medium');
+    assert.equal(resolveCodexEffort('gpt-6.3-astra', 'auto'), undefined);
 });
 
 // ── chat.js helpers ──
@@ -275,11 +282,38 @@ test('turn streams text, sends verbosity, unsubscribes (never thread/delete)', a
     assert.equal(start.developerInstructions, '', 'config.toml developer_instructions must not reach the model');
     assert.equal(start.modelProvider, 'openai');
     assert.equal(start.approvalPolicy, 'never');
-    assert.equal(server.calls.find((c) => c.method === 'turn/start').params.effort, 'xhigh', 'ultra maps down');
+    assert.equal(server.calls.find((c) => c.method === 'turn/start').params.effort, 'max', 'ultra maps down to max');
     assert.ok(server.methods().includes('thread/unsubscribe'));
     assert.ok(!server.methods().includes('thread/delete'));
     const usage = ssePayloads(res).find((p) => p?.usage)?.usage;
     assert.equal(usage.prompt_tokens, 100);
+});
+
+test('v4 session continuity reuses live thread across turns and unsubscribes on reset', async () => {
+    resetCodexSessions();
+    const server = new FakeServer({
+        script: (s) => {
+            s.emit('item/agentMessage/delta', { itemId: 'm1', delta: 'First reply.' });
+            s.complete();
+        },
+    });
+    const t1 = makeWriter();
+    await runAppServerTurn({ server, messages: MESSAGES, model: 'gpt-6.3-astra', settings: settings({ sessionContinuity: true }), writer: t1.writer, modelProvider: 'openai' });
+    assert.equal(sseText(t1.res), 'First reply.');
+    assert.equal(server.calls.filter((c) => c.method === 'thread/start').length, 1);
+    assert.ok(!server.methods().includes('thread/unsubscribe'), 'live thread stays open for Turn 2');
+
+    const t2 = makeWriter();
+    const turn2Msgs = [...MESSAGES, { role: 'assistant', content: 'First reply.' }, { role: 'user', content: 'Second turn!' }];
+    await runAppServerTurn({ server, messages: turn2Msgs, model: 'gpt-6.3-astra', settings: settings({ sessionContinuity: true }), writer: t2.writer, modelProvider: 'openai' });
+    assert.equal(server.calls.filter((c) => c.method === 'thread/start').length, 1, 'Turn 2 reused the existing thread');
+    const turn2Input = server.calls.filter((c) => c.method === 'turn/start')[1].params.input[0].text;
+    assert.match(turn2Input, /Second turn!/);
+    assert.ok(!turn2Input.includes('Hi there'), 'Turn 2 sends only the incremental user prompt');
+
+    resetCodexSessions();
+    assert.ok(server.methods().includes('thread/unsubscribe'), 'reset cleanly unsubscribes the thread');
+    assert.ok(!server.methods().includes('thread/delete'));
 });
 
 test('explicit verbosity is passed through to the thread config', async () => {
@@ -742,24 +776,28 @@ test('codexStatus: a reported AGENTS.md that was removed since no longer blocks'
 });
 
 test('runCodexChat subscription: API-key login is refused, ChatGPT login streams', async () => {
+    resetSafetyState();
+    resetCodexSessions();
     await withMock({ account: { type: 'apiKey' } }, async ({ requests }) => {
         const { res, writer } = makeWriter({ stream: false });
-        await runCodexChat({ req: null, messages: MESSAGES, model: 'gpt-5.5', settings: settings({ backend: 'subscription' }), writer, signal: new AbortController().signal });
+        await runCodexChat({ req: null, messages: MESSAGES, model: 'gpt-6.3-astra', settings: settings({ backend: 'subscription' }), writer, signal: new AbortController().signal });
         assert.equal(res.statusCode, 400);
         assert.match(res.body.error.message, /API key/);
         assert.ok(!requests().some((r) => r.method === 'thread/start'), 'no thread was started');
     });
+    resetSafetyState();
     await withMock({}, async ({ requests }) => {
         const { res, writer } = makeWriter({ stream: true });
-        await runCodexChat({ req: null, messages: MESSAGES, model: 'gpt-5.5', settings: settings({ backend: 'subscription' }), writer, signal: new AbortController().signal });
+        await runCodexChat({ req: null, messages: MESSAGES, model: 'gpt-6.3-astra', settings: settings({ backend: 'subscription' }), writer, signal: new AbortController().signal });
         assert.equal(sseText(res), 'mock reply');
         const start = requests().find((r) => r.method === 'thread/start');
         assert.equal(start.params.modelProvider, 'openai');
         assert.ok(requests().some((r) => r.method === 'thread/unsubscribe'));
     });
+    resetSafetyState();
     await withMock({ instructionSources: ['/x/AGENTS.md'] }, async () => {
         const { res, writer } = makeWriter({ stream: false });
-        await runCodexChat({ req: null, messages: MESSAGES, model: 'gpt-5.5', settings: settings({ backend: 'subscription' }), writer, signal: new AbortController().signal });
+        await runCodexChat({ req: null, messages: MESSAGES, model: 'gpt-6.3-astra', settings: settings({ backend: 'subscription' }), writer, signal: new AbortController().signal });
         assert.equal(res.statusCode, 400);
         assert.match(res.body.error.message, /AGENTS\.md/);
     });

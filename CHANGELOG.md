@@ -1,5 +1,29 @@
 # Changelog
 
+## 4.0.0
+
+Complete v4 overhaul focused on **100% futureproof live model auto-discovery**, **account safety & anti-flagging hygiene**, **persistent multi-turn sessions**, and a **modern tabbed UI**.
+
+Update: restart SillyTavern (pulls plugin code), run `npm install` inside `plugins/SillyTavern-Subscriptions` (brings in `@anthropic-ai/claude-agent-sdk` `0.3.358+` / Claude Code `2.1.358+`), update the UI extension in **Extensions → Manage extensions**, and restart + hard-refresh. Run `agy update` for Antigravity ACP persistent sessions & live quotas.
+
+**Account Safety & Anti-Flagging Overhaul**
+- **Antigravity moved to official persistent `agy acp --stdio`:** replaces per-turn throwaway `agy -p` subprocesses, dynamic 500 KB per-turn hidden `agent.md` dumps, and `excludeDefaultComponents: true` harness stripping. Maintains real multi-turn Antigravity sessions (`session/new` → incremental `session/prompt` → graceful `session/cancel` / `session/close`) using official `_meta.antigravity.systemPrompt.append`, with automatic fallback to legacy print mode if an older `agy` CLI lacks ACP.
+- **Lorebook / World Info Paragraph Diffing (`SessionTracker`):** keeps the same live Antigravity ACP session or Codex `app-server` thread open when SillyTavern Lorebook / World Info entries trigger mid-chat, sending only newly activated context paragraphs instead of tearing down and re-dumping full history.
+- **Account Safety Guard (`lib/common/guard.js`):** per-provider single-flight serialization queue, configurable human pacing (`Off` / `Gentle` default / `Careful` / `Strict`), refusal circuit breaker (no retries, 5 s cooldown, 45 s pause after 3 consecutive refusals in 2 min), rate-limit cooldown, background/quiet extension guard (`Queue & pace` or `Block on subscriptions`), and soft quota ceiling guard (`Warn` / `Pause 95%` / `Pause 90%`).
+- **Claude OAuth & Transport Hygiene:** uses native Claude Code CLI credential management by default (no raw token extraction from `.credentials.json` unless opted into *Strict email isolation*), passive `rate_limit_event` quota capture instead of raw third-party HTTP polling of Anthropic's OAuth usage endpoint, removed the undocumented `CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK` bypass flag, capped transient 429 retries to 1 polite retry (no retry storms), and added coherent per-chat session IDs while keeping `~/.claude/projects/` untouched via an in-memory session store.
+- **Codex Persistent Multi-Turn Threads:** reuses live `codex app-server` threads across turns and cleanly unsubscribes on rewind, error, or reset.
+
+**Futureproof Auto-Discovery & Latest Models**
+- **Claude live model auto-discovery:** zero-token discovery from `initializationResult().models` (cached 30 min in memory + disk) — supports **Opus 5.6**, **Fable 5.2**, **Sonnet 5.6**, **Haiku 5.5**, and future releases automatically. Upgraded bundled Agent SDK to `0.3.358` (Claude Code `2.1.358`).
+- **Codex latest models & Desktop binary auto-detection:** live `model/list` supporting **GPT-6.3 Astra**, **GPT-6.2**, **GPT-6.1**, **GPT-6**; maps both `ultra` and `persistent` agentic efforts safely down to `max`; auto-detects **Codex Desktop** app binaries on Windows (Microsoft Store MSIX `WindowsApps\OpenAI.Codex_*`) and macOS (`/Applications/Codex.app`).
+- **Gemini / Antigravity latest models, XHigh & Hosted Models:** live ACP catalog discovery supporting **Gemini 4 Neon / Carbon / Helium / Hydrogen** (`low`, `medium`, `high`, `xhigh`, `max` with graceful clamping on model switches), **Orchestrator**, native multimodal **image input**, streamed **reasoning/thoughts**, live **Antigravity quota meters** (`agy usage --json` covering both Gemini and Claude/GPT pools), and **Antigravity-hosted third-party models** exposed cleanly as `agy/*` (`agy/claude-opus-5-5-*`, `agy/claude-sonnet-5-5-*`) without colliding with Claude Max.
+- **Built-in Update Checker & One-Click Claude SDK Updater:** cached npm registry check (`/updates`) + safe allowlisted `/updates/claude-sdk` endpoint so users can update the bundled Claude Agent SDK directly from the panel.
+
+**Modern UI Overhaul**
+- Rebuilt `index.js` & `style.css` into a clean 4-tab interface (**Overview** · **Providers** · **Safety** · **Advanced**) with accessible keyboard navigation, container-query responsive cards, theme-safe `color-mix()` surfaces, forced-colors / reduced-motion support, live quota meters for all 3 providers, live discovered model inspector, active session telemetry, and one-click Reset Sessions / Clear Cooldowns / Update Claude SDK controls.
+
+---
+
 ## 3.1.0
 
 Update: restart SillyTavern (it pulls the code), then run `npm install` inside
@@ -31,12 +55,3 @@ through Extensions → Manage extensions. Gemini now needs agy 1.2.11+
 - Error classifiers no longer mistake numbers in messages for HTTP 429/401.
 - The listener rejects DNS-rebinding requests, and needs a token if bound beyond localhost.
 - SillyTavern shutdown no longer waits for running generations.
-
-**Known issues**
-- The Claude CLI still adds a short note (working directory inside the plugin, platform, shell, OS, model name, date); it cannot be removed without breaking subscription login.
-- Claude on macOS: the plugin cannot refresh a Keychain login, so an expired one asks you to run `claude` once — or use `claude setup-token` for a long-lived token.
-- Max response length is not enforced on the Codex app-server and agy paths (no output cap there).
-- Claude does not run natively on Termux (no Android build of Claude Code); use proot-distro.
-- Codex refuses to run while its home contains a non-empty AGENTS.md (see Troubleshooting).
-- agy still titles each conversation with a second small model call, starts your MCP servers (the model cannot reach them), adds your local time, and re-asks a safety-blocked prompt once internally before the plugin stops it (the reply is discarded as a refusal).
-- Codex still declares its patch and ask-user tools to the model; the read-only sandbox and the plugin's guards neutralise them.

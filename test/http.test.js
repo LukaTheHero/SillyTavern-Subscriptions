@@ -607,15 +607,25 @@ test('installUiExtension respects ST_SUBSCRIPTIONS_NO_UI_INSTALL and a missing S
     }
 });
 
-test('ST-mounted routes are GET-only and registered without a body parser', () => {
-    const routes = {};
-    const router = {
+test('ST-mounted routes register GET health/safety/updates and optional POST actions without a body parser', () => {
+    const getRoutes = {};
+    const postRoutes = {};
+    const getOnlyRouter = {
         use() { throw new Error('no middleware expected on the SillyTavern router'); },
-        get(path, handler) { routes[path] = handler; },
+        get(path, handler) { getRoutes[path] = handler; },
     };
-    mountStRoutes(router);
-    assert.deepEqual(Object.keys(routes).sort(), ['/models', '/quota', '/status']);
-    for (const h of Object.values(routes)) assert.equal(typeof h, 'function');
+    mountStRoutes(getOnlyRouter);
+    assert.deepEqual(Object.keys(getRoutes).sort(), ['/models', '/quota', '/safety', '/status', '/updates']);
+    for (const h of Object.values(getRoutes)) assert.equal(typeof h, 'function');
+
+    const fullRouter = {
+        use() { throw new Error('no middleware expected on the SillyTavern router'); },
+        get() {},
+        post(path, handler) { postRoutes[path] = handler; },
+    };
+    mountStRoutes(fullRouter);
+    assert.deepEqual(Object.keys(postRoutes).sort(), ['/safety', '/sessions/reset', '/updates/claude-sdk']);
+    for (const h of Object.values(postRoutes)) assert.equal(typeof h, 'function');
 });
 
 test('safeRoute turns sync throws and rejections into JSON 500s, never unhandled rejections', async () => {

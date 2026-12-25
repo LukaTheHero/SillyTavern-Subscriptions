@@ -1,18 +1,15 @@
 #!/usr/bin/env node
 // `npm run doctor` — print what the plugin can see on this machine without
-// starting SillyTavern: platform, Node, each CLI, logins, keys, catalogs.
-// `npm run doctor -- --deep` also starts the Codex app-server for
-// account/rate-limit reads.
-//
-// Each provider is judged by its DEFAULT backend (the subscription): an API
-// key alone never makes a provider "OK", because the default never bills it.
-// Some logins cannot be confirmed offline (agy's Google sign-in, a macOS
-// Keychain login) — those count as usable when the CLI is there. Exit code 1
-// only when no provider's subscription can work.
+// starting SillyTavern: platform, Node, each CLI, logins, keys, live catalogs,
+// quotas, and available updates.
+// `npm run doctor -- --deep` also probes Codex app-server, Antigravity ACP,
+// Claude live models, and npm updates.
 
 import { aggregateStatus } from '../lib/status.js';
 import { unifiedModelList } from '../lib/models.js';
 import { stopAppServer } from '../lib/codex/app-server.js';
+import { stopAcpServer } from '../lib/gemini/acp-server.js';
+import { checkUpdates } from '../lib/updates.js';
 
 const deep = process.argv.includes('--deep') || process.env.npm_config_deep === 'true';
 const readyWord = (r) => (r === true ? 'ready' : (r === false ? 'NOT READY' : 'unconfirmed (checked on the first chat)'));
@@ -33,7 +30,6 @@ function backendLines(p, provider) {
     return lines;
 }
 
-/** Usable as far as an offline check can tell. */
 const usable = (p, r) => r === true || (r === null && p?.available !== false && p?.ok === true);
 
 let anyReady = false;
@@ -64,10 +60,14 @@ try {
 
     const g = s.providers.gemini;
     const gReady = g.backends?.subscription?.ready ?? null;
-    console.log(`${tick(g.available === false ? false : gReady)} Gemini (Google Antigravity)`);
+    console.log(`${tick(g.available === false ? false : gReady)} Gemini (Google Antigravity · ACP)`);
     console.log(`     CLI: ${g.cli?.found ? `${g.cli.path} v${g.cli.version ?? '?'} (${g.cli.source})` : 'not found'}`);
+    if (g.tier?.name) console.log(`     tier: ${g.tier.name}`);
     if (g.billing) console.log(`     agy billing: ${g.billing}`);
     for (const l of backendLines(g, 'gemini')) console.log(l);
+    if (g.quota?.windows?.length) {
+        for (const w of g.quota.windows) console.log(`     ${w.label}: ${Math.round((w.utilization ?? 0) * 100)}% used`);
+    }
     if (g.message) console.log(`     ! ${g.message}`);
 
     anyReady = [c.available && usable(c, cReady), usable(x, xReady), usable(g, gReady)].some(Boolean);
@@ -76,12 +76,23 @@ try {
     const list = await unifiedModelList({ live: deep });
     const counts = {};
     for (const m of list.data) counts[m.provider] = (counts[m.provider] ?? 0) + 1;
-    console.log(`models advertised on /v1/models: ${JSON.stringify(counts)}`);
+    console.log(`models advertised on /v1/models: ${JSON.stringify(counts)} (sources: ${JSON.stringify(list.sources)})`);
+
+    if (deep) {
+        const upd = await checkUpdates({ force: true }).catch(() => null);
+        if (upd?.anyUpdateAvailable) {
+            console.log('');
+            if (upd.claudeSdk?.updateAvailable) console.log(`update available: @anthropic-ai/claude-agent-sdk ${upd.claudeSdk.installed} → ${upd.claudeSdk.latest}`);
+            if (upd.codexCli?.updateAvailable) console.log(`update available: @openai/codex ${upd.codexCli.installed} → ${upd.codexCli.latest}`);
+        }
+    }
+
     console.log('');
     console.log(anyReady
         ? 'Next: start SillyTavern, open Extensions → Subscriptions → Connect.'
         : 'No subscription is ready yet — log in (claude auth login / codex login / agy) as the user that runs SillyTavern.');
 } finally {
     stopAppServer();
+    stopAcpServer();
 }
 process.exitCode = anyReady ? 0 : 1;

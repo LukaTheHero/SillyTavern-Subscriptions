@@ -65,7 +65,7 @@ const fresh = () => loadSettings({});
 test('manifest version matches UI_VERSION and declares a minimum client version', () => {
     const m = JSON.parse(readFileSync(join(repoRoot, 'manifest.json'), 'utf8'));
     assert.equal(m.version, UI_VERSION);
-    assert.equal(UI_VERSION, '3.1.0');
+    assert.equal(UI_VERSION, '4.0.0');
     assert.equal(m.js, 'index.js');
     assert.match(String(m.minimum_client_version), /^\d+\.\d+\.\d+$/);
 });
@@ -108,11 +108,12 @@ test('legacy panels migrate on first run (fast mode carried with a notice, ultra
 });
 
 test('null / wrong-typed persisted values are repaired instead of crashing', () => {
-    const root = { subscriptions: { claude: null, codex: [], gemini: 'x', enabled: 'yes', showReasoning: 0, scope: 'evil', endpointBase: 'javascript:alert(1)', notices: 'x', settingsVersion: 3 } };
+    const root = { subscriptions: { claude: null, codex: [], gemini: 'x', safety: 'bad', enabled: 'yes', showReasoning: 0, scope: 'evil', endpointBase: 'javascript:alert(1)', notices: 'x', settingsVersion: 4 } };
     const s = loadSettings(root);
     assert.deepEqual(s.claude, defaultSettings.claude);
     assert.deepEqual(s.codex, defaultSettings.codex);
     assert.deepEqual(s.gemini, defaultSettings.gemini);
+    assert.deepEqual(s.safety, defaultSettings.safety);
     assert.equal(s.enabled, true);
     assert.equal(s.showReasoning, true);
     assert.equal(s.scope, 'all');
@@ -124,9 +125,10 @@ test('null / wrong-typed persisted values are repaired instead of crashing', () 
 
 test('unknown enum strings fall back to safe values (backends → subscription)', () => {
     const s = normalizeSettings({
-        claude: { backend: 'api\nfoo: 1', effort: 'insane', thinking: 'maybe', identityMode: 'true', useResume: 'no', fastMode: 1 },
-        codex: { backend: 'API', effort: 'ultra', serviceTier: 'x', reasoningSummary: 'x', verbosity: 'loud' },
-        gemini: { backend: null, effort: 'max' },
+        claude: { backend: 'api\nfoo: 1', effort: 'insane', thinking: 'maybe', identityMode: 'true', useResume: 'no', fastMode: 1, isolateAccount: 'yes' },
+        codex: { backend: 'API', effort: 'ultra', serviceTier: 'x', reasoningSummary: 'x', verbosity: 'loud', sessionContinuity: 'nope' },
+        gemini: { backend: null, effort: 'bogus', transport: 'ssh', sessionContinuity: 0, includeHosted: 'no' },
+        safety: { singleFlight: 'no', pacing: 'turbo', refusalBreaker: 0, backgroundPolicy: 'yolo', quotaGuard: 'none' },
     });
     assert.equal(s.claude.backend, 'subscription');
     assert.equal(s.claude.effort, 'auto');
@@ -134,34 +136,48 @@ test('unknown enum strings fall back to safe values (backends → subscription)'
     assert.equal(s.claude.identityMode, false);
     assert.equal(s.claude.useResume, true);
     assert.equal(s.claude.fastMode, false);
+    assert.equal(s.claude.isolateAccount, false);
     assert.equal(s.codex.backend, 'subscription');
     assert.equal(s.codex.effort, 'max');
     assert.equal(s.codex.serviceTier, 'standard');
     assert.equal(s.codex.reasoningSummary, 'auto');
     assert.equal(s.codex.verbosity, 'default');
+    assert.equal(s.codex.sessionContinuity, true);
     assert.equal(s.gemini.backend, 'subscription');
     assert.equal(s.gemini.effort, 'auto');
+    assert.equal(s.gemini.transport, 'acp');
+    assert.equal(s.gemini.sessionContinuity, true);
+    assert.equal(s.gemini.includeHosted, true);
+    assert.deepEqual(s.safety, defaultSettings.safety);
     assert.ok(!CODEX_EFFORTS.includes('ultra'));
+    // Gemini v4 supports xhigh and max efforts; Codex persistent maps down to max.
+    assert.equal(normalizeSettings({ gemini: { effort: 'xhigh' }, codex: { effort: 'persistent' } }).gemini.effort, 'xhigh');
+    assert.equal(normalizeSettings({ gemini: { effort: 'max' }, codex: { effort: 'persistent' } }).codex.effort, 'max');
 });
 
-test('settingsVersion migrations: 3.0.0 auto → subscription, 3.0.x gets the one-time notices', () => {
+test('settingsVersion migrations: 3.0.0 auto → subscription, <4 gets one-time notices including v4SafetyUpgrade', () => {
     const v1 = loadSettings({ subscriptions: { claude: { backend: 'auto' }, codex: { backend: 'auto' }, gemini: { backend: 'api' } } });
     assert.equal(v1.claude.backend, 'subscription');
     assert.equal(v1.codex.backend, 'subscription');
     assert.equal(v1.gemini.backend, 'api');
-    assert.deepEqual(v1.notices, ['customKeyPlaceholder']);
-    assert.equal(v1.settingsVersion, 3);
+    assert.deepEqual(v1.notices, ['customKeyPlaceholder', 'v4SafetyUpgrade']);
+    assert.equal(v1.settingsVersion, 4);
 
     // A 3.0.1+ user who chose Auto explicitly keeps it.
     const v2 = loadSettings({ subscriptions: { settingsVersion: 2, claude: { backend: 'auto', fastMode: true } } });
     assert.equal(v2.claude.backend, 'auto');
-    assert.deepEqual(v2.notices, ['customKeyPlaceholder', 'fastModeCost']);
+    assert.deepEqual(v2.notices, ['customKeyPlaceholder', 'fastModeCost', 'v4SafetyUpgrade']);
 
-    // Already migrated: nothing re-added; a newer version is never lowered.
+    // v3 upgrades to v4 with the safety upgrade notice.
     const v3 = loadSettings({ subscriptions: { settingsVersion: 3, notices: [] } });
-    assert.deepEqual(v3.notices, []);
+    assert.deepEqual(v3.notices, ['v4SafetyUpgrade']);
+    assert.equal(v3.settingsVersion, 4);
+
+    // Already migrated to v4: nothing re-added; a newer version is never lowered.
+    const v4 = loadSettings({ subscriptions: { settingsVersion: 4, notices: [] } });
+    assert.deepEqual(v4.notices, []);
     assert.equal(loadSettings({ subscriptions: { settingsVersion: 9 } }).settingsVersion, 9);
-    assert.deepEqual(loadSettings({ subscriptions: { settingsVersion: 3, notices: ['fastModeCost', 'fastModeCost', 'bogus'] } }).notices, ['fastModeCost']);
+    assert.deepEqual(loadSettings({ subscriptions: { settingsVersion: 4, notices: ['fastModeCost', 'fastModeCost', 'bogus'] } }).notices, ['fastModeCost']);
 });
 
 // ── Endpoint ──
@@ -245,9 +261,16 @@ test('buildSubscriptionsBlock: defaults, omitted auto/default values, reasoning 
     const s = fresh();
     assert.deepEqual(buildSubscriptionsBlock(s, { include_reasoning: true }), {
         show_reasoning: true,
+        safety: {
+            single_flight: true,
+            pacing: 'gentle',
+            refusal_breaker: true,
+            background_policy: 'paced',
+            quota_guard: 'warn',
+        },
         claude: { backend: 'subscription', thinking: 'adaptive', identity_mode: false, use_resume: true, fast_mode: false },
-        codex: { backend: 'subscription', service_tier: 'standard', reasoning_summary: 'auto' },
-        gemini: { backend: 'subscription' },
+        codex: { backend: 'subscription', service_tier: 'standard', reasoning_summary: 'auto', session_continuity: true },
+        gemini: { backend: 'subscription', transport: 'acp', session_continuity: true, include_hosted: true },
     });
     assert.equal(buildSubscriptionsBlock(s, { include_reasoning: false }).show_reasoning, false);
     assert.equal(buildSubscriptionsBlock(s, {}).show_reasoning, true);
@@ -255,14 +278,16 @@ test('buildSubscriptionsBlock: defaults, omitted auto/default values, reasoning 
     assert.equal(buildSubscriptionsBlock(s, { include_reasoning: true }).show_reasoning, false);
 
     s.claude.effort = 'xhigh';
+    s.claude.isolateAccount = true;
     s.codex.effort = 'max';
     s.codex.verbosity = 'high';
-    s.gemini.effort = 'low';
+    s.gemini.effort = 'xhigh';
     const b = buildSubscriptionsBlock(s, {});
     assert.equal(b.claude.effort, 'xhigh');
+    assert.equal(b.claude.isolate_account, true);
     assert.equal(b.codex.effort, 'max');
     assert.equal(b.codex.verbosity, 'high');
-    assert.equal(b.gemini.effort, 'low');
+    assert.equal(b.gemini.effort, 'xhigh');
 });
 
 test('buildSubscriptionsBlock re-validates values it was handed', () => {
@@ -270,13 +295,17 @@ test('buildSubscriptionsBlock re-validates values it was handed', () => {
         claude: { backend: 'api\nbackend: api', effort: 'x', thinking: 'x', fastMode: 'true' },
         codex: { backend: 'x', effort: 'ultra', verbosity: 'x' },
         gemini: null,
+        safety: { pacing: 'bogus', backgroundPolicy: 'evil' },
     }, {});
     assert.equal(b.claude.backend, 'subscription');
     assert.equal(b.claude.effort, undefined);
     assert.equal(b.claude.fast_mode, false);
+    assert.equal(b.claude.isolate_account, undefined);
     assert.equal(b.codex.effort, 'max');
     assert.equal(b.codex.verbosity, undefined);
-    assert.deepEqual(b.gemini, { backend: 'subscription' });
+    assert.deepEqual(b.gemini, { backend: 'subscription', transport: 'acp', session_continuity: true, include_hosted: true });
+    assert.equal(b.safety.pacing, 'gentle');
+    assert.equal(b.safety.background_policy, 'paced');
 });
 
 // ── Include Body merge ──

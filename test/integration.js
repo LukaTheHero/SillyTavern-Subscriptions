@@ -12,6 +12,7 @@
 
 import { startStandaloneListener, stopStandaloneListener } from '../lib/listener.js';
 import { stopAppServer } from '../lib/codex/app-server.js';
+import { stopAcpServer } from '../lib/gemini/acp-server.js';
 
 const PORT = parseInt(process.env.ST_SUBSCRIPTIONS_TEST_PORT ?? '8911', 10);
 if (PORT === 8901) {
@@ -28,9 +29,9 @@ const KNOWN = ['claude', 'codex', 'gemini'];
 const liveProviders = ['1', 'true', 'all'].includes(LIVE) ? KNOWN : LIVE.split(',').map((s) => s.trim()).filter((p) => KNOWN.includes(p));
 const STREAM = process.env.STREAM !== '0';
 const MODELS = {
-    claude: process.env.CLAUDE_MODEL ?? 'claude-opus-5-5',
-    codex: process.env.CODEX_MODEL ?? 'gpt-5.5',
-    gemini: process.env.GEMINI_MODEL ?? 'gemini-3.8-flash-low',
+    claude: process.env.CLAUDE_MODEL ?? 'claude-opus-5-6',
+    codex: process.env.CODEX_MODEL ?? 'gpt-6.3-astra',
+    gemini: process.env.GEMINI_MODEL ?? 'gemini-4-hydrogen-low',
 };
 
 const results = [];
@@ -158,7 +159,13 @@ async function main() {
         record('unknown model → 400', bad.status === 400);
 
         const quota = await (await fetch(`${BASE}/v1/usage/quota`)).json();
-        record('GET /v1/usage/quota', typeof quota.fetchedAt === 'number' && 'claude' in quota, `claude ${quota.claude?.ok ? quota.claude.source : 'n/a'}, codex ${quota.codex ? 'windows ' + quota.codex.windows?.length : 'n/a'}`);
+        record('GET /v1/usage/quota', typeof quota.fetchedAt === 'number' && 'claude' in quota && 'gemini' in quota, `claude ${quota.claude?.ok ? quota.claude.source : 'n/a'}, codex ${quota.codex ? 'windows ' + quota.codex.windows?.length : 'n/a'}, gemini ${quota.gemini ? 'windows ' + quota.gemini.windows?.length : 'n/a'}`);
+
+        const safety = await (await fetch(`${BASE}/safety`)).json();
+        record('GET /safety', !!safety.config && !!safety.providers?.gemini, `pacing=${safety.config?.pacing}, bg=${safety.config?.backgroundPolicy}`);
+
+        const updates = await (await fetch(`${BASE}/updates`)).json();
+        record('GET /updates', !!updates.claudeSdk && !!updates.codexCli, `claudeSdk=${updates.claudeSdk?.installed}, codex=${updates.codexCli?.installed}, agy=${updates.agyCli?.installed}`);
 
         for (const p of liveProviders) {
             if (!status.providers[p]?.available) { console.log(`SKIP  chat ${p} — provider unavailable on this host`); continue; }
@@ -180,6 +187,7 @@ async function main() {
         }
     } finally {
         stopAppServer();
+        stopAcpServer();
         await stopStandaloneListener();
     }
     const failed = results.filter((r) => !r.ok);
@@ -190,5 +198,6 @@ async function main() {
 main().catch((err) => {
     console.error('integration harness crashed:', err);
     stopAppServer();
+    stopAcpServer();
     process.exit(2);
 });

@@ -1,188 +1,569 @@
-.st-subs-connect {
-    width: 100%;
-    text-align: center;
-    margin-bottom: 6px;
-    font-weight: bold;
+/* ──────────────────────────────────────────────
+ * SillyTavern Subscriptions v4 — Modern Scoped Styles
+ * Respects all SillyTavern dark/light themes, forced-colors, and reduced motion.
+ * Uses color-mix(in oklab, …) for neutral-safe tints across Chromium/Firefox/Safari.
+ * ────────────────────────────────────────────── */
+
+.st-subs-root {
+    --subs-ink: var(--SmartThemeBodyColor, currentColor);
+    --subs-accent: var(--SmartThemeQuoteColor, #6a8dff);
+    --subs-border: color-mix(in oklab, var(--subs-ink) 22%, transparent);
+    --subs-border-strong: color-mix(in oklab, var(--subs-ink) 38%, transparent);
+    --subs-surface: color-mix(in oklab, var(--subs-ink) 7%, transparent);
+    --subs-surface-alt: color-mix(in oklab, var(--subs-ink) 12%, transparent);
+    --subs-muted: color-mix(in oklab, var(--subs-ink) 72%, transparent);
+    --subs-ok: #4caf50;
+    --subs-warn: #f59e0b;
+    --subs-err: #ef4444;
+    --subs-radius: 8px;
+    container-type: inline-size;
 }
 
-.st-subs-label {
-    display: block;
-    margin-top: 8px;
-    font-weight: bold;
+.st-subs-root .st-subs-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-block: 6px 4px;
 }
 
-.st-subs-hint {
-    display: block;
-    opacity: 0.7;
-    margin-top: 10px;
+/* ── Focus rings (accessible across themes & Forced Colors) ── */
+.st-subs-root :where(button, input, select, summary):focus-visible {
+    outline: 2px solid var(--subs-accent);
+    outline-offset: 2px;
 }
 
-.st-subs-help {
-    display: block;
-    opacity: 0.65;
-    margin: 2px 0 10px 0;
-    line-height: 1.35;
+/* ── Top Action Hero Bar ── */
+.st-subs-hero {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--subs-border);
+    border-radius: var(--subs-radius);
+    background: var(--subs-surface);
 }
 
-.st-subs-invalid {
-    outline: 1px solid #d9534f;
-    outline: 1px solid color-mix(in srgb, #f44336 60%, var(--SmartThemeBodyColor, currentColor));
-}
-
-.st-subs-provider {
-    margin-top: 10px;
-    border: 1px solid color-mix(in srgb, var(--SmartThemeBodyColor, #888) 25%, transparent);
-    border-radius: 6px;
-    padding: 4px 8px 8px;
-}
-
-.st-subs-provider > .inline-drawer-toggle {
+.st-subs-hero-row {
     display: flex;
     align-items: center;
-    gap: 8px;
-    cursor: pointer;
+    gap: 6px;
 }
 
-/* Badge text keeps the theme's body colour; the tone is carried by the tint. */
-.st-subs-badge {
-    font-size: 0.75em;
+.st-subs-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-block-size: 32px;
+    padding-inline: 12px;
+    padding-block: 5px;
+    border: 1px solid var(--subs-border-strong);
+    border-radius: 6px;
+    background: var(--subs-surface-alt);
+    color: var(--subs-ink);
+    font: inherit;
+    font-size: 0.92em;
+    font-weight: 600;
+    cursor: pointer;
+    line-height: 1.2;
+}
+
+.st-subs-btn:hover:not(:disabled, [aria-disabled="true"]) {
+    background: color-mix(in oklab, var(--subs-accent) 22%, var(--subs-surface-alt));
+    border-color: var(--subs-accent);
+}
+
+.st-subs-btn:disabled,
+.st-subs-btn[aria-disabled="true"] {
+    opacity: 0.55;
+    cursor: progress;
+}
+
+.st-subs-btn-primary {
+    flex: 1 1 auto;
+    background: color-mix(in oklab, var(--subs-accent) 26%, var(--subs-surface-alt));
+    border-color: color-mix(in oklab, var(--subs-accent) 65%, var(--subs-border));
+}
+
+.st-subs-btn-icon {
+    flex: 0 0 auto;
+    min-inline-size: 32px;
+    padding-inline: 8px;
+}
+
+.st-subs-btn-sm {
+    min-block-size: 26px;
+    padding-inline: 8px;
+    padding-block: 3px;
+    font-size: 0.84em;
+}
+
+/* ── Scope segmented bar ── */
+.st-subs-scope-group {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+}
+
+.st-subs-scope-btn {
+    appearance: none;
+    min-block-size: 28px;
+    padding-inline: 6px;
+    padding-block: 3px;
+    border: 1px solid var(--subs-border);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--subs-ink);
+    font: inherit;
+    font-size: 0.82em;
+    font-weight: 500;
+    cursor: pointer;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.st-subs-scope-btn[aria-pressed="true"] {
+    background: color-mix(in oklab, var(--subs-accent) 24%, transparent);
+    border-color: var(--subs-accent);
+    font-weight: 700;
+}
+
+.st-subs-endpoint-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.82em;
+    color: var(--subs-muted);
+}
+
+.st-subs-endpoint-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ── Notices & Update Banners ── */
+.st-subs-notices {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.st-subs-notice {
+    padding: 8px 10px;
+    border: 1px solid color-mix(in oklab, var(--subs-warn) 55%, var(--subs-border));
+    border-inline-start: 3px solid var(--subs-warn);
+    border-radius: 6px;
+    background: color-mix(in oklab, var(--subs-warn) 14%, transparent);
+    font-size: 0.86em;
+    line-height: 1.4;
+}
+
+.st-subs-notice.info {
+    border-color: color-mix(in oklab, var(--subs-accent) 55%, var(--subs-border));
+    border-inline-start-color: var(--subs-accent);
+    background: color-mix(in oklab, var(--subs-accent) 12%, transparent);
+}
+
+.st-subs-notice-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-block-start: 6px;
+}
+
+/* ── Accessible Tabbed Interface (WCAG 1.4.1 underline + border) ── */
+.st-subs-tablist {
+    display: flex;
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-block-end: 1px solid var(--subs-border);
+    padding-block-end: 0;
+}
+
+.st-subs-tablist::-webkit-scrollbar {
+    display: none;
+}
+
+.st-subs-tab {
+    position: relative;
+    flex: 1 0 auto;
+    appearance: none;
+    min-block-size: 32px;
+    padding-inline: 10px;
+    padding-block: 6px 8px;
+    border: 0;
+    background: transparent;
+    color: var(--subs-muted);
+    font: inherit;
+    font-size: 0.88em;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.st-subs-tab:hover {
+    color: var(--subs-ink);
+}
+
+.st-subs-tab[aria-selected="true"] {
+    color: var(--subs-ink);
+}
+
+.st-subs-tab[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 2px;
+    inset-block-end: 0;
+    border-block-end: 3px solid var(--subs-accent);
+    border-radius: 2px 2px 0 0;
+}
+
+/* Avoid putting padding/border directly on hidden=until-found panels */
+.st-subs-tabpanel {
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.st-subs-panel-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-block-start: 4px;
+}
+
+/* ── Provider Health Cards (Overview) ── */
+.st-subs-cards {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+}
+
+@container (min-width: 520px) {
+    .st-subs-cards {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+.st-subs-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 9px 10px;
+    border: 1px solid var(--subs-border);
+    border-radius: var(--subs-radius);
+    background: var(--subs-surface);
+}
+
+.st-subs-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.st-subs-card-title {
+    font-weight: 700;
+    font-size: 0.94em;
+}
+
+.st-subs-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-size: 0.78em;
+    color: var(--subs-muted);
+}
+
+.st-subs-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     padding: 1px 6px;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--SmartThemeBodyColor, #888) 18%, transparent);
-    margin-left: auto;
+    border: 1px solid var(--subs-border);
+    border-radius: 999px;
+    background: var(--subs-surface-alt);
+    font-size: 0.78em;
+    white-space: nowrap;
+}
+
+/* ── Status Badges (icon + text, never color alone) ── */
+.st-subs-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.76em;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--subs-border);
+    background: var(--subs-surface-alt);
+    color: var(--subs-ink);
     white-space: nowrap;
 }
 
 .st-subs-badge.ok {
-    background: rgba(76, 175, 80, 0.25);
+    border-color: color-mix(in oklab, var(--subs-ok) 55%, var(--subs-border));
+    background: color-mix(in oklab, var(--subs-ok) 20%, transparent);
 }
 
 .st-subs-badge.warn {
-    background: rgba(255, 152, 0, 0.3);
+    border-color: color-mix(in oklab, var(--subs-warn) 60%, var(--subs-border));
+    background: color-mix(in oklab, var(--subs-warn) 22%, transparent);
 }
 
 .st-subs-badge.err {
-    background: rgba(244, 67, 54, 0.3);
+    border-color: color-mix(in oklab, var(--subs-err) 60%, var(--subs-border));
+    background: color-mix(in oklab, var(--subs-err) 22%, transparent);
 }
 
-.st-subs-status-header {
+/* ── Quota Meters ── */
+.st-subs-quota-list {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-top: 12px;
-}
-
-.st-subs-status-refresh {
-    padding: 4px 8px;
-}
-
-.st-subs-status-refresh.st-subs-busy {
-    opacity: 0.5;
-    cursor: progress;
-}
-
-.st-subs-status-box {
-    margin-top: 6px;
-    padding: 8px;
-    border-radius: 4px;
-    background: color-mix(in srgb, var(--SmartThemeBodyColor, #888) 12%, transparent);
-    font-size: 0.9em;
-    line-height: 1.4;
-}
-
-.st-subs-status-section {
-    margin-top: 6px;
-}
-
-.st-subs-status-section b {
-    display: block;
-    margin-bottom: 2px;
-}
-
-.st-subs-status-row {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    margin-top: 2px;
-}
-
-.st-subs-status-row > span:first-child {
-    flex: 0 0 auto;
-    white-space: nowrap;
-}
-
-.st-subs-status-row > span:last-child {
-    text-align: right;
-    word-break: break-word;
-}
-
-/*
- * Status tones are mixed with the theme's body colour, so they darken on
- * light themes and lighten on dark ones (readable contrast on both). The
- * plain hex line is the fallback for browsers without color-mix().
- */
-.st-subs-tag-ok {
-    color: #4caf50;
-    color: color-mix(in srgb, #4caf50 50%, var(--SmartThemeBodyColor, currentColor));
-    font-weight: bold;
-}
-
-.st-subs-tag-warn {
-    color: #ff9800;
-    color: color-mix(in srgb, #ff9800 45%, var(--SmartThemeBodyColor, currentColor));
-    font-weight: bold;
-}
-
-.st-subs-tag-err {
-    color: #f44336;
-    color: color-mix(in srgb, #f44336 55%, var(--SmartThemeBodyColor, currentColor));
-    font-weight: bold;
+    flex-direction: column;
+    gap: 5px;
+    margin-block-start: 2px;
 }
 
 .st-subs-quota-row {
     display: grid;
-    grid-template-columns: minmax(90px, 1fr) 2fr minmax(90px, 1fr);
+    grid-template-columns: minmax(82px, auto) 1fr minmax(72px, auto);
     gap: 6px;
     align-items: center;
-    margin-top: 4px;
-    font-size: 0.9em;
+    font-size: 0.8em;
+}
+
+.st-subs-quota-label {
+    color: var(--subs-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.st-subs-quota-val {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 .st-subs-quota-bar {
-    height: 8px;
-    border-radius: 4px;
-    background: color-mix(in srgb, var(--SmartThemeBodyColor, #888) 20%, transparent);
+    block-size: 7px;
+    border-radius: 999px;
+    border: 1px solid var(--subs-border);
+    background: var(--subs-surface-alt);
     overflow: hidden;
 }
 
 .st-subs-quota-fill {
-    height: 100%;
-    border-radius: 4px;
-    background: var(--SmartThemeQuoteColor, #6a8dff);
-    transition: width 0.3s ease;
+    block-size: 100%;
+    border-radius: 999px;
+    background: var(--subs-accent);
 }
 
 .st-subs-quota-fill.warning {
-    background: #d9a53f;
+    background: var(--subs-warn);
 }
 
 .st-subs-quota-fill.critical {
-    background: #d9534f;
+    background: var(--subs-err);
 }
 
-.st-subs-notice {
-    margin-top: 8px;
-    padding: 6px 8px;
-    border-radius: 4px;
-    background: rgba(255, 152, 0, 0.18);
+@media (prefers-reduced-motion: no-preference) {
+    .st-subs-quota-fill {
+        transition: width 0.25s ease;
+    }
+}
+
+/* ── Native <details> Accordions (MWG progressive disclosure) ── */
+.st-subs-details {
+    border: 1px solid var(--subs-border);
+    border-radius: var(--subs-radius);
+    background: var(--subs-surface);
+}
+
+.st-subs-details > summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+}
+
+.st-subs-details > summary::-webkit-details-marker {
+    display: none;
+}
+
+.st-subs-details > summary::before {
+    content: "▸";
+    display: inline-block;
+    flex-shrink: 0;
     font-size: 0.9em;
+    opacity: 0.8;
 }
 
-.st-subs-notice-dismiss {
-    display: block;
-    width: fit-content;
+.st-subs-details[open] > summary::before {
+    transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .st-subs-details > summary::before {
+        transition: transform 0.18s ease;
+    }
+}
+
+.st-subs-details-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 10px 10px;
+    border-block-start: 1px solid var(--subs-border);
+    padding-block-start: 8px;
+}
+
+.st-subs-summary-badge {
+    margin-inline-start: auto;
+}
+
+/* ── Form Controls ── */
+.st-subs-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.st-subs-label {
+    font-size: 0.88em;
+    font-weight: 600;
+}
+
+.st-subs-help {
+    font-size: 0.8em;
+    color: var(--subs-muted);
+    line-height: 1.35;
+}
+
+.st-subs-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 0.88em;
+    cursor: pointer;
+}
+
+.st-subs-check input[type="checkbox"] {
+    margin-block-start: 2px;
+    accent-color: var(--subs-accent);
+    flex-shrink: 0;
+}
+
+.st-subs-invalid,
+.st-subs-root input:user-invalid {
+    outline: 1px solid var(--subs-err);
+    border-color: var(--subs-err);
+}
+
+/* ── Key-value telemetry & model list rows ── */
+.st-subs-kv {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 0.84em;
+    line-height: 1.35;
+}
+
+.st-subs-kv > span:first-child {
+    color: var(--subs-muted);
     white-space: nowrap;
-    margin: 6px 0 0 auto;
-    padding: 2px 10px;
-    font-size: 0.9em;
+}
+
+.st-subs-kv > span:last-child {
+    text-align: end;
+    word-break: break-word;
+}
+
+.st-subs-tag-ok {
+    color: color-mix(in oklab, var(--subs-ok) 60%, var(--subs-ink));
+    font-weight: 600;
+}
+
+.st-subs-tag-warn {
+    color: color-mix(in oklab, var(--subs-warn) 65%, var(--subs-ink));
+    font-weight: 600;
+}
+
+.st-subs-tag-err {
+    color: color-mix(in oklab, var(--subs-err) 65%, var(--subs-ink));
+    font-weight: 600;
+}
+
+.st-subs-models-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-block-size: 220px;
+    overflow-y: auto;
+}
+
+.st-subs-model-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: 5px;
+    background: var(--subs-surface-alt);
+    font-size: 0.8em;
+}
+
+.st-subs-model-id {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.st-subs-actions-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+/* ── Touch target sizing ── */
+@media (pointer: coarse) {
+    .st-subs-btn,
+    .st-subs-tab,
+    .st-subs-scope-btn {
+        min-block-size: 40px;
+    }
+}
+
+/* ── Forced Colors Mode (Windows High Contrast) ── */
+@media (forced-colors: active) {
+    .st-subs-card,
+    .st-subs-details,
+    .st-subs-hero,
+    .st-subs-badge,
+    .st-subs-notice,
+    .st-subs-quota-bar {
+        border: 1px solid CanvasText;
+    }
+    .st-subs-tab[aria-selected="true"]::after {
+        border-block-end: 3px solid Highlight;
+    }
+    .st-subs-quota-fill {
+        background: Highlight;
+    }
+    .st-subs-scope-btn[aria-pressed="true"] {
+        border: 2px solid Highlight;
+    }
 }

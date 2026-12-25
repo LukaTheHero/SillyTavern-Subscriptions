@@ -118,8 +118,31 @@ test('nothing a request sends can opt into key billing by accident', () => {
     assert.equal(t.claude.backend, 'subscription');
 });
 
-test('settings module no longer exports the unused BACKENDS list', async () => {
+test('settings module no longer exports the unused BACKENDS list and supports v4 fields', async () => {
     const mod = await import('../lib/settings.js');
     assert.equal('BACKENDS' in mod, false);
     assert.equal(mod.CODEX_EFFORTS.includes('ultra'), true, 'ultra kept for old saved panels');
+    assert.equal(mod.CODEX_EFFORTS.includes('persistent'), true);
+    assert.equal(mod.GEMINI_EFFORTS.includes('xhigh'), true);
+    assert.equal(mod.GEMINI_EFFORTS.includes('max'), true);
+
+    const bg = extractRequestSettings({ messages: [] });
+    assert.equal(bg.isBackground, true);
+    const fg = extractRequestSettings({
+        subscriptions: {
+            safety: { single_flight: true, pacing: 'careful', refusal_breaker: true, background_policy: 'block', quota_guard: 'pause95' },
+            claude: { isolate_account: true },
+            codex: { session_continuity: false, effort: 'persistent' },
+            gemini: { transport: 'print', session_continuity: false, include_hosted: false, effort: 'xhigh' },
+        },
+    });
+    assert.equal(fg.isBackground, false);
+    assert.deepEqual(fg.safety, { singleFlight: true, pacing: 'careful', refusalBreaker: true, backgroundPolicy: 'block', quotaGuard: 'pause95' });
+    assert.equal(fg.claude.isolateAccount, true);
+    assert.equal(fg.codex.sessionContinuity, false);
+    assert.equal(fg.codex.effort, 'persistent');
+    assert.equal(fg.gemini.transport, 'print');
+    assert.equal(fg.gemini.sessionContinuity, false);
+    assert.equal(fg.gemini.includeHosted, false);
+    assert.equal(fg.gemini.effort, 'xhigh');
 });

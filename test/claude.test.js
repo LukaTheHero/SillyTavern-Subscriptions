@@ -8,6 +8,8 @@ import {
     parseClaudeModel, isAdaptiveOnlyModel, listClaudeModels, CANONICAL_TIER_MODELS, CLAUDE_MODELS,
     clampClaudeEffort, canonicalClaudeModelId,
 } from '../lib/claude/models.js';
+import { resetSafetyState } from '../lib/common/guard.js';
+import { resetClaudeSessions } from '../lib/claude/chat.js';
 import { buildSubprocessEnv, bearerFromRequest, isAnthropicApiKey, FIXED_ENV } from '../lib/claude/env.js';
 import {
     isCliTooOldError, isQuotaExhaustedError, isRateLimitError, isExpiredTokenError, isExtraUsageRequiredError,
@@ -36,13 +38,13 @@ function withEnv(patch, fn) {
 
 // ── catalog / model parsing ──
 
-test('catalog leads with Opus 5.5 and knows Sonnet 5 / 5.5', () => {
-    assert.equal(CLAUDE_MODELS[0].id, 'claude-opus-5-5');
-    for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-fable-5-1']) {
+test('catalog leads with Opus 5.6 and knows Fable 5.2 / Sonnet 5.6 / Haiku 5.5', () => {
+    assert.equal(CLAUDE_MODELS[0].id, 'claude-opus-5-6');
+    for (const id of ['claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5']) {
         assert.ok(CLAUDE_MODELS.some((m) => m.id === id), id);
     }
-    assert.equal(CANONICAL_TIER_MODELS.opus, 'claude-opus-5-5');
-    assert.equal(CANONICAL_TIER_MODELS.sonnet, 'claude-sonnet-5-5');
+    assert.equal(CANONICAL_TIER_MODELS.opus, 'claude-opus-5-6');
+    assert.equal(CANONICAL_TIER_MODELS.sonnet, 'claude-sonnet-5-6');
 });
 
 test('native-1M models have one list entry; [1m] variants only for 4.6', () => {
@@ -79,9 +81,9 @@ test('parseClaudeModel: Opus 5.5, dotted ids, legacy [1m] on native models, alia
     assert.equal(s46.envPins.ANTHROPIC_DEFAULT_SONNET_MODEL, 'claude-sonnet-4-6');
 
     const alias = parseClaudeModel('opus');
-    assert.equal(alias.baseId, 'claude-opus-5-5');
-    assert.equal(alias.envPins.ANTHROPIC_DEFAULT_OPUS_MODEL, 'claude-opus-5-5');
-    assert.equal(parseClaudeModel('sonnet[1m]').baseId, 'claude-sonnet-5-5');
+    assert.equal(alias.baseId, 'claude-opus-5-6');
+    assert.equal(alias.envPins.ANTHROPIC_DEFAULT_OPUS_MODEL, 'claude-opus-5-6');
+    assert.equal(parseClaudeModel('sonnet[1m]').baseId, 'claude-sonnet-5-6');
 });
 
 test('thinking families and adaptive-only detection', () => {
@@ -134,8 +136,9 @@ test('buildSubprocessEnv scrubs, pins, isolates and never enables substitution',
     assert.equal(sub.CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK, undefined);
     assert.equal(sub.CLAUDE_CONFIG_DIR, undefined);
 
+    // v4 hygiene: never sets the undocumented org-check bypass env flag even when fastMode is opted in.
     const fast = buildSubprocessEnv({ envPins: {}, auth: { mode: 'subscription' }, fastMode: true, base });
-    assert.equal(fast.CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK, '1');
+    assert.equal(fast.CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK, undefined);
 
     const iso = buildSubprocessEnv({ envPins: {}, auth: { mode: 'subscription', isolated: true, oauthToken: 'tok-iso', configDir: '/scratch' }, base: { ...base, CLAUDE_CONFIG_DIR: '/real', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/real' } });
     assert.equal(iso.CLAUDE_CODE_OAUTH_TOKEN, 'tok-iso');
@@ -420,7 +423,9 @@ function sseText(out) {
     return { text, finish, error };
 }
 
-async function runWith(script, { model = 'claude-opus-5-5', messages = [{ role: 'user', content: 'hi' }], claude = {}, stream = true, maxTokens, account } = {}) {
+async function runWith(script, { model = 'claude-opus-5-6', messages = [{ role: 'user', content: 'hi' }], claude = {}, stream = true, maxTokens, account } = {}) {
+    resetSafetyState();
+    resetClaudeSessions();
     const { __setSdkForTesting } = await import('../lib/claude/sdk-loader.js');
     const { runClaudeChat } = await import('../lib/claude/chat.js');
     const { CompletionWriter } = await import('../lib/common/completion.js');
@@ -447,6 +452,7 @@ async function runWith(script, { model = 'claude-opus-5-5', messages = [{ role: 
     const writer = new CompletionWriter({ res, stream, model, stops: [], showReasoning: true });
     const settings = {
         showReasoning: true, maxTokens, stops: [],
+        safety: { pacing: 'off' },
         claude: { backend: 'subscription', thinking: 'adaptive', identityMode: false, useResume: true, fastMode: false, ...claude },
     };
     await runClaudeChat({ req: { get: () => '' }, res, messages, model, settings, writer, signal: new AbortController().signal });
@@ -455,15 +461,15 @@ async function runWith(script, { model = 'claude-opus-5-5', messages = [{ role: 
 }
 
 const ev = (event) => ({ type: 'stream_event', parent_tool_use_id: null, event });
-const start = (model = 'claude-opus-5-5', id = 'msg_1') => ev({ type: 'message_start', message: { id, model } });
+const start = (model = 'claude-opus-5-6', id = 'msg_1') => ev({ type: 'message_start', message: { id, model } });
 const textBlock = (i = 0) => ev({ type: 'content_block_start', index: i, content_block: { type: 'text', text: '' } });
 const delta = (text, i = 0) => ev({ type: 'content_block_delta', index: i, delta: { type: 'text_delta', text } });
-const assistant = (text, model = 'claude-opus-5-5', id = 'msg_1') => ({ type: 'assistant', parent_tool_use_id: null, message: { id, model, content: [{ type: 'text', text }] } });
+const assistant = (text, model = 'claude-opus-5-6', id = 'msg_1') => ({ type: 'assistant', parent_tool_use_id: null, message: { id, model, content: [{ type: 'text', text }] } });
 const success = { type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 10, output_tokens: 5 } };
 
 test('runner streams text once (deltas win over the complete assistant block)', async () => {
     const { calls, out } = await runWith([
-        { type: 'system', subtype: 'init', model: 'claude-opus-5-5', session_id: 's', claude_code_version: '2.1.285' },
+        { type: 'system', subtype: 'init', model: 'claude-opus-5-6', session_id: 's', claude_code_version: '2.1.358' },
         start(), textBlock(), delta('Hel'), delta('lo'), assistant('Hello'), success,
     ]);
     assert.equal(calls.length, 1);
@@ -548,13 +554,13 @@ test('runner: thinking Off is honoured on Opus 4.8 and ignored on always-thinkin
     assert.equal(r.calls[0].options.effort, undefined); // Haiku takes no effort
 });
 
-test('runner: fast mode is opt-in and only then bypasses the org check', async () => {
+test('runner: fast mode is opt-in and never sets the org-check bypass flag', async () => {
     let r = await runWith([start(), textBlock(), delta('a'), success]);
     assert.equal(r.calls[0].options.settings, undefined);
     assert.equal(r.calls[0].options.env.CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK, undefined);
     r = await runWith([start(), textBlock(), delta('a'), success], { claude: { fastMode: true } });
     assert.deepEqual(r.calls[0].options.settings, { fastMode: true });
-    assert.equal(r.calls[0].options.env.CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK, '1');
+    assert.equal(r.calls[0].options.env.CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK, undefined);
 });
 
 test('runner: the billing guard refuses a Console key before the prompt is sent', async () => {
@@ -582,22 +588,26 @@ test('runner: Thinking On forces a budget on the 4.6 models', async () => {
     assert.equal(o.calls[0].options.env.CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING, undefined);
 });
 
-test('isolation never silently falls back: no usable login is an actionable error', async () => {
+test('native auth is the v4 default; opt-in isolation never silently falls back', async () => {
     const { prepareSubscriptionAuth } = await import('../lib/claude/auth.js');
     const saved = { ...process.env };
     try {
         delete process.env.ST_SUBSCRIPTIONS_CLAUDE_ISOLATE_ACCOUNT;
         delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
         process.env.CLAUDE_CONFIG_DIR = 'Z:/definitely/not/here';
+        // v4 default: native CLI auth (no raw token extraction)
+        assert.deepEqual(await prepareSubscriptionAuth(), { mode: 'subscription', isolated: false });
+
+        // Opt-in isolation via option or env var fails closed when unreadable
         if (process.platform !== 'darwin') {
-            await assert.rejects(prepareSubscriptionAuth(), (e) => e.httpStatus === 401 && /ISOLATE_ACCOUNT=0/.test(e.message));
+            await assert.rejects(prepareSubscriptionAuth({ isolateAccount: true }), (e) => e.httpStatus === 401 && /Strict email isolation/.test(e.message));
         }
         process.env.CLAUDE_CODE_OAUTH_TOKEN = 'setup-token-xyz';
+        process.env.ST_SUBSCRIPTIONS_CLAUDE_ISOLATE_ACCOUNT = '1';
         const env = await prepareSubscriptionAuth();
         assert.equal(env.isolated, true);
         assert.equal(env.oauthToken, 'setup-token-xyz');
-        process.env.ST_SUBSCRIPTIONS_CLAUDE_ISOLATE_ACCOUNT = '0';
-        assert.deepEqual(await prepareSubscriptionAuth(), { mode: 'subscription', isolated: false });
+        assert.deepEqual(await prepareSubscriptionAuth({ isolateAccount: false }), { mode: 'subscription', isolated: false });
     } finally {
         for (const k of Object.keys(process.env)) delete process.env[k];
         Object.assign(process.env, saved);

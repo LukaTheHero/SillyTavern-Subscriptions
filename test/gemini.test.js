@@ -13,19 +13,49 @@ import {
     AGY_MAX_STDIN_BYTES, AGY_MAX_TOTAL_BYTES, escapeAgentMarkdownSection, buildChatAgentMd,
 } from '../lib/gemini/agy.js';
 import { resolveGeminiModel, listGeminiModels, geminiCatalog, geminiCatalogSource, agyModelId } from '../lib/gemini/models.js';
-import { discoverGeminiApiCredentials, runGeminiChat, isOtherVendorKey, foldConversationForAgy } from '../lib/gemini/chat.js';
+import { discoverGeminiApiCredentials, runGeminiChat, resetGeminiSessions, isOtherVendorKey, foldConversationForAgy } from '../lib/gemini/chat.js';
 import { geminiStatus } from '../lib/gemini/status.js';
+import { stopAcpServer } from '../lib/gemini/acp-server.js';
+import { resetSafetyState } from '../lib/common/guard.js';
 import { isAbortError } from '../lib/common/abort.js';
 
 // ── Fake agy ──
 
 const FAKE_AGY = String.raw`
 import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 const args = process.argv.slice(2);
 const env = process.env;
-if (args.includes('--version')) { console.log(env.FAKE_AGY_VERSION || '1.2.14'); process.exit(0); }
-if (args[0] === 'models') {
+if (args.includes('--version')) { console.log(env.FAKE_AGY_VERSION || '1.5.25'); process.exit(0); }
+if (args[0] === 'usage') {
+    console.log(JSON.stringify({ quota: { modelGroups: [{ name: 'Gemini Models', fiveHour: { remainingPct: 80, resetTimestamp: 0 }, weekly: { remainingPct: 90, resetTimestamp: 0 } }] } }));
+    process.exit(0);
+}
+if (args[0] === 'acp') {
+    if (env.FAKE_AGY_NO_ACP === '1') {
+        process.stderr.write('Error: unknown command "acp" for "agy"\n');
+        process.exit(2);
+    }
+    let sid = 0;
+    const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+    createInterface({ input: process.stdin }).on('line', (line) => {
+        const msg = JSON.parse(line);
+        if (msg.id === undefined) return;
+        if (msg.method === 'initialize') {
+            return send({ jsonrpc: '2.0', id: msg.id, result: { agentInfo: { name: 'Mock ACP', version: '1.5.25' }, agentCapabilities: { promptCapabilities: { image: true }, _meta: { antigravity: { tier: true, systemPrompt: { append: true } } } } } });
+        }
+        if (msg.method === 'session/new') {
+            return send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's' + (++sid), models: { availableModels: [{ modelId: 'gemini-4-neon-high', name: 'Gemini Neon (High)' }, { modelId: 'gemini-4-neon-xhigh', name: 'Gemini Neon (XHigh)' }, { modelId: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' }] }, configOptions: [{ id: 'thought_level', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }] }], _meta: { antigravity: { tier: { name: 'Google AI Ultra' } } } } });
+        }
+        if (msg.method === 'session/prompt') {
+            send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: msg.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ACP Hello' } } } });
+            return send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 5 } } });
+        }
+        return send({ jsonrpc: '2.0', id: msg.id, result: {} });
+    });
+    process.stdin.resume();
+} else if (args[0] === 'models') {
     if (env.FAKE_AGY_COUNT) appendFileSync(env.FAKE_AGY_COUNT, 'x');
     if (env.FAKE_AGY_MODELS_FAIL === '1') { console.error('boom'); process.exit(1); }
     console.log('Fetching available models...');
@@ -34,7 +64,7 @@ if (args[0] === 'models') {
     console.log('gemini-3.1-pro-high\tGemini 3.1 Pro (High)');
     console.log('gemini-3.1-pro-low\tGemini 3.1 Pro (Low)');
     process.exit(0);
-}
+} else {
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 const prompt = readFileSync(0, 'utf8');
 const scenario = env.FAKE_AGY_SCENARIO || 'ok';
@@ -122,6 +152,7 @@ case 'bad-model':
     process.exitCode = 1;
     break;
 }
+}
 `;
 
 const dir = mkdtempSync(join(tmpdir(), 'st-subs-gemini-'));
@@ -137,6 +168,9 @@ const settingsFile = join(home, '.gemini', 'antigravity-cli', 'settings.json');
 
 const saved = { ...process.env };
 function resetEnv(extra = {}) {
+    stopAcpServer();
+    resetGeminiSessions();
+    resetSafetyState();
     for (const k of Object.keys(process.env)) delete process.env[k];
     Object.assign(process.env, saved);
     for (const k of Object.keys(process.env)) {
@@ -174,7 +208,12 @@ function fakeWriter() {
         fail(err, o) { this.failed = { message: err.message, ...o }; },
     };
 }
-const baseSettings = (gemini = {}) => ({ showReasoning: true, stops: [], gemini: { backend: 'subscription', effort: undefined, ...gemini } });
+const baseSettings = (gemini = {}) => ({
+    showReasoning: true,
+    stops: [],
+    safety: { pacing: 'off' },
+    gemini: { backend: 'subscription', effort: undefined, transport: 'print', ...gemini },
+});
 const convo = [
     { role: 'system', content: 'You are Seraphina.' },
     { role: 'user', content: 'Hi.' },
@@ -183,6 +222,9 @@ const convo = [
 ];
 
 test.after(() => {
+    stopAcpServer();
+    resetGeminiSessions();
+    resetSafetyState();
     for (const k of Object.keys(process.env)) delete process.env[k];
     Object.assign(process.env, saved);
     rmSync(dir, { recursive: true, force: true });
@@ -296,8 +338,16 @@ test('resolveGeminiModel: prefixes, effort variants, validation', () => {
     // live catalog lists the variant → exact id
     const swap = resolveGeminiModel('gemini-3.8-flash-high', 'low', live);
     assert.deepEqual([swap.agyModel, swap.agyEffort, swap.effort], ['gemini-3.8-flash-low', undefined, 'low']);
-    // live catalog lacks it → 400 naming the real variants, no invented id
-    assert.throws(() => resolveGeminiModel('gemini-3.1-pro-high', 'medium', live), (err) => err.httpStatus === 400 && /high, low/.test(err.message));
+    // live catalog lacks the exact level → gracefully clamps down instead of breaking model switches
+    const clamped = resolveGeminiModel('gemini-3.1-pro-high', 'medium', live);
+    assert.deepEqual([clamped.agyModel, clamped.agyEffort, clamped.effort], ['gemini-3.1-pro-low', undefined, 'low']);
+    const clampedX = resolveGeminiModel('gemini-3.1-pro-high', 'xhigh', live);
+    assert.deepEqual([clampedX.agyModel, clampedX.agyEffort, clampedX.effort], ['gemini-3.1-pro-high', undefined, 'high']);
+    // agy/ hosted prefix is stripped cleanly for agy while preserving bare baseModel
+    const hosted = resolveGeminiModel('agy/claude-opus-5-5-high', undefined, live);
+    assert.equal(hosted.baseModel, 'claude-opus-5-5');
+    assert.equal(hosted.agyModel, 'claude-opus-5-5-high');
+    assert.equal(hosted.effort, 'high');
     // no live catalog → base id + agy's own --effort
     const flag = resolveGeminiModel('gemini-3.1-pro-high', 'medium', { source: 'static', models: [] });
     assert.deepEqual([flag.agyModel, flag.agyEffort], ['gemini-3.1-pro', 'medium']);
@@ -338,7 +388,7 @@ test('discoverGeminiApiCredentials pairs the base URL with the key\'s source', (
 // ── Catalog cache (fake `agy models`) ──
 
 test('model catalog: failure backoff, deduplicated refresh, no downgrade', async () => {
-    resetEnv({ FAKE_AGY_COUNT: countFile });
+    resetEnv({ FAKE_AGY_COUNT: countFile, FAKE_AGY_NO_ACP: '1' });
     rmSync(countFile, { force: true });
     const count = () => (existsSync(countFile) ? readFileSync(countFile, 'utf8').length : 0);
 
@@ -637,7 +687,7 @@ test('runGeminiChat partitions >192 KB roleplay chats across agent.md and STDIN 
     assert.match(folded.prompt, /TURN_100_START[\s\S]*TURN_100_END/);
 
     const w = fakeWriter();
-    await runGeminiChat({ req: null, messages, model: 'gemini-4-argon-high', settings: baseSettings(), writer: w, signal: new AbortController().signal });
+    await runGeminiChat({ req: null, messages, model: 'gemini-4-neon-high', settings: baseSettings(), writer: w, signal: new AbortController().signal });
     assert.equal(w.failed, null);
     assert.equal(w.text, 'Hello');
 
